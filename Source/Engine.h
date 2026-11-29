@@ -17,6 +17,7 @@
 #include <vector>
 #include "KhFilters.h"
 #include "WestCoast.h"
+#include "Fx.h"           // kfx::Spring
 
 namespace wc
 {
@@ -74,53 +75,6 @@ struct Rng
     uint32_t s = 0x9E3779B9u;
     float uni() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return (float) (s >> 8) * (1.0f / 16777216.0f); }
     float bi() { return uni() * 2.0f - 1.0f; }
-};
-
-// ---------------------------------------------------------------------------
-// Easelin jousikaiku -henkinen: dispersio-allpassit (jousen "tsiu") viiveen silmukassa
-class Spring
-{
-public:
-    void prepare (double fs)
-    {
-        sr = fs;
-        for (int c = 0; c < 2; ++c)
-        {
-            buf[c].assign ((size_t) (fs * 0.08) + 4, 0.0f);
-            pos[c] = 0;
-            len[c] = (int) (fs * (c == 0 ? 0.0337 : 0.0391));
-            for (auto& z : ap[c]) z = 0;
-            lp[c] = 0;
-        }
-        aLp = 1.0 - std::exp (-2.0 * kPi * 4200.0 / fs);
-    }
-    void process (float& l, float& r, float mix)
-    {
-        if (mix <= 0.0f) return;
-        float in[2] = { l, r }, out[2];
-        for (int c = 0; c < 2; ++c)
-        {
-            auto& b = buf[c];
-            int rp = pos[c] - len[c]; if (rp < 0) rp += (int) b.size();
-            double y = b[(size_t) rp];
-            // dispersio: sarja ensimmäisen kertaluvun allpasseja (korkea kerroin = chirp)
-            for (auto& z : ap[c]) { const double a = 0.62; const double o = -a * y + z; z = y + a * o; y = o; }
-            lp[c] += aLp * (y - lp[c]);
-            const double fb = lp[c] * 0.72;
-            b[(size_t) pos[c]] = (float) (0.5 * (in[0] + in[1]) * 0.6 + std::tanh (fb));
-            pos[c] = (pos[c] + 1) % (int) b.size();
-            out[c] = (float) lp[c];
-        }
-        l += mix * out[0];
-        r += mix * out[1];
-    }
-
-private:
-    double sr = 48000, aLp = 0.5;
-    std::vector<float> buf[2];
-    int pos[2] {}, len[2] {};
-    std::array<double, 10> ap[2] {};
-    double lp[2] {};
 };
 
 // ---------------------------------------------------------------------------
@@ -247,7 +201,7 @@ private:
     std::array<Voice, kVoices> voices {};
     std::vector<int> heldStack;
     uint64_t age = 0;
-    Spring spring;
+    kfx::Spring spring;
     double dcL = 0, dcR = 0, dcXL = 0, dcXR = 0;
     double envAtt = 0.01, envDec = 0.999, driftK = 1e-5;
 
