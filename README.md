@@ -6,6 +6,13 @@ West Coast -tyyppinen syntikka (VST3 + Standalone, Windows), Buchla Music Easeli
 
 modulaatio-oskillaattori → FM / AM → pääoskillaattori → taittaja → lowpass gate (vaktrooli) → jousikaiku → turvaketju
 
+Ulkoasu on Music Easelin henkinen: kerman värinen alumiinipaneeli, värikoodatut osiot,
+pystyliukusäätimet ja värilliset Buchla-nupit. Alhaalla on **kosketuslevy** (Buchla 218 -henkinen),
+jota voi soittaa hiirellä: vaakaveto liukuu levyltä toiselle, ja mitä alempaa levyä painaa, sitä
+enemmän painetta. Banaaniliittimet ovat koristetta.
+
+![Käyttöliittymä](samples/kayttoliittyma.png)
+
 ## Säätimet
 
 | Osio | Säätimet | Selitys |
@@ -15,6 +22,9 @@ modulaatio-oskillaattori → FM / AM → pääoskillaattori → taittaja → low
 | Lowpass gate | Tila, Taso, Verho, Vaktrooli, Reso | **Combi** = suodin ja voimakkuus yhtä aikaa (klassinen), **LP** = vain suodin, **VCA** = vain voimakkuus. **Vaktrooli** on palautumisaika. Vaktrooli syttyy alle millisekunnissa ja palautuu sitä hitaammin, mitä pimeämpi se on, ja juuri tämä tekee iskusta elävän. Taso pitää portin auki koskettimen ollessa pohjassa |
 | Verho | Attack, Decay, Pito | **Pito pois:** jokainen nuotti on isku (pluck), joka soi Decayn mittaisena, vaikka kosketin olisi pohjassa. **Pito päällä:** verho pysyy ylhäällä, kunnes kosketin nostetaan |
 | Epävarmuus | Epävarmuus, Velocity | Buchlan *Source of Uncertainty* -henkinen: jokainen nuotti saa hieman eri taiton, FM:n, avauksen ja vireen, ja ääni ajelehtii hitaasti. Velocity = lyöntivoiman vaikutus porttiin |
+| Pulssi ja sekvensseri | Pulssi, Tahti, Nopeus, askeleet 1–5, Askelia, Sekv. sävel, Puolisävelet, Sekv. sointi | Easelin **Pulser** ja 5-portainen **Sequential Voltage Source**. Pulssi on vapaa (Hz) tai tahdistettu isännän tempoon. **Isku** = pulssi iskee verhon uudestaan pohjassa olevilla nuoteilla (pidä kosketin pohjassa ja se rytmittää), **Askel** = askeltaa sekvensseriä, **Isku + askel** = molemmat. Sekvensseri ohjaa säveltä (puolisävelille lukittuna tai liukuvasti) ja sointia (taitto + FM). Rytmi alkaa alusta ensimmäisestä koskettimesta |
+| Modulaatio: Matala | Matala-kytkin | Easelin LOW-alue: modulaattori hidastuu LFO:ksi (Suhde-nuppi = 0,25–16 Hz). FM tekee vibratoa ja AM tremoloa |
+| Epävarmuus ja paine | Epävarmuus, Velocity, Paine LPG, Paine taitto | Kosketinpaine (MIDI aftertouch: kanava- tai nuottikohtainen) avaa porttia ja lisää taittoa |
 | Ulos | Jousi, Leveys, Liuku, Mono, Voimakkuus | Jousikaiku (dispersio-allpassit viiveen silmukassa), äänien stereolevitys ja mono-tila liukuineen |
 
 Kaikissa säätimissä on tooltip.
@@ -33,6 +43,11 @@ Kaikissa säätimissä on tooltip.
 | 7 | Sadepisarat | `samples/07_sadepisarat.mp3` |
 | 8 | Rengaskello | `samples/08_rengaskello.mp3` |
 | 9 | Puupuhallin | `samples/09_puupuhallin.mp3` |
+| 10 | Easel-sekvenssi | `samples/10_easel_sekvenssi.mp3` (pidä kosketin pohjassa: pulssi soittaa 5 askeleen sävelkuviota 1/8-tahdissa) |
+| 11 | Pulssikello | `samples/11_pulssikello.mp3` (sointu pohjassa, vapaa pulssi iskee kelloja) |
+| 12 | Vibrato-huilu | `samples/12_vibrato_huilu.mp3` (Matala: modulaattori vibratona) |
+| 13 | Sointisekvenssi | `samples/13_sointisekvenssi.mp3` (sävel pysyy, taitto ja FM askeltavat 1/16) |
+| 14 | Painelevy | `samples/14_painelevy.mp3` (paine avaa ja taittaa) |
 
 Näytteet ovat sama 140 BPM:n kuvio ja kolmen nuotin sointu jokaisella presetillä.
 
@@ -58,5 +73,4 @@ g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render
 ## Ideoita myöhemmäksi
 
 - Toinen LPG ja toinen ääni, kuten Easelissa (kaksi kanavaa)
-- 5-askelinen sekvensseri tai pulsseri (Easelin Pulser/Sequencer)
 - Kirjaston efektit (phaser, multiband) tänne valinnaisiksi

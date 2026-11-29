@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "Params.h"
 #include "SafetyChain.h"
+#include <atomic>
 
 class RannikkoProcessor : public juce::AudioProcessor
 {
@@ -34,6 +35,10 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    juce::MidiKeyboardState keyboardState;           // editorin kosketuslevy
+    std::atomic<float> uiPressure { -1.0f };          // kosketuslevyn paine 0..1 (-1 = ei muutosta)
+    std::atomic<int> seqStepUi { 0 };                 // editorille: sekvensserin askel
+    std::atomic<uint32_t> pulseCountUi { 0 };         //            ja pulssien määrä
 
 private:
     wc::Params readParams() const;

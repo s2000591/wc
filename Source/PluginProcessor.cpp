@@ -50,6 +50,17 @@ wc::Params RannikkoProcessor::readParams() const
     e.glide = p (id::glide);
     e.mono = p (id::mono) > 0.5f;
     e.volumeDb = p (id::volume);
+    e.modLow = p (id::modLow) > 0.5f;
+    e.pulseMode = juce::jlimit (0, 3, (int) std::lround (p (id::pulseMode)));
+    e.pulseDiv = juce::jlimit (0, 8, (int) std::lround (p (id::pulseDiv)));
+    e.pulseRate = p (id::pulseRate);
+    for (int i = 0; i < 5; ++i) e.seq[(size_t) i] = p (id::seqIds[i]);
+    e.seqLen = juce::jlimit (2, 5, (int) std::lround (p (id::seqLen)));
+    e.seqPitch = p (id::seqPitch);
+    e.seqQuant = p (id::seqQuant) > 0.5f;
+    e.seqTimbre = p (id::seqTimbre);
+    e.pressLpg = p (id::pressLpg);
+    e.pressFold = p (id::pressFold);
     return e;
 }
 
@@ -61,6 +72,23 @@ void RannikkoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         return;
 
     engine.setParams (readParams());
+    {
+        double bpm = 120, ppqPos = 0; bool isPlaying = false;
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+            {
+                if (auto b = pos->getBpm()) bpm = *b;
+                if (auto q = pos->getPpqPosition()) ppqPos = *q;
+                isPlaying = pos->getIsPlaying();
+            }
+        engine.setTransport (bpm, ppqPos, isPlaying);
+    }
+    // editorin kosketuslevy: nuotit ja paine
+    keyboardState.processNextMidiBuffer (midi, 0, buffer.getNumSamples(), true);
+    {
+        const float pr = uiPressure.exchange (-1.0f);
+        if (pr >= 0.0f) midi.addEvent (juce::MidiMessage::channelPressureChange (1, juce::jlimit (0, 127, (int) std::lround (pr * 127.0f))), 0);
+    }
 
     float* L = buffer.getWritePointer (0);
     float* R = buffer.getWritePointer (1);
@@ -81,10 +109,16 @@ void RannikkoProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             engine.noteOff (m.getNoteNumber());
         else if (m.isAllNotesOff() || m.isAllSoundOff())
             engine.allNotesOff (m.isAllSoundOff());
+        else if (m.isChannelPressure())
+            engine.pressure (-1, (float) m.getChannelPressureValue() / 127.0f);
+        else if (m.isAftertouch())
+            engine.pressure (m.getNoteNumber(), (float) m.getAfterTouchValue() / 127.0f);
     }
     if (cursor < total)
         engine.render (L + cursor, R + cursor, total - cursor);
 
+    seqStepUi.store (engine.seqStep());
+    pulseCountUi.store (engine.pulseCount());
     safety.process (L, R, total);
     for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
         buffer.clear (ch, 0, total);

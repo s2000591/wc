@@ -9,6 +9,13 @@
 //     ohjaa yhtä aikaa alipäästöä ja voimakkuutta (Combi / LP / VCA)
 // Verho (Buchla 281 -henkinen): Attack, Decay, Pito (pois = isku/pluck, päällä = pito).
 // Epävarmuus (Source of Uncertainty): nuottikohtainen satunnaisuus ja hidas ajelehtiminen.
+// Music Easel -henkiset lisät:
+//   Matala: modulaatio-oskillaattori LFO-alueelle (0.25–16 Hz): FM = vibrato, AM = tremolo.
+//   Pulssi (Easelin Pulser): vapaa tai tempoon tahdistettu pulssi, joka iskee verhon uudestaan
+//     pohjassa olevilla nuoteilla ja/tai askeltaa sekvensseriä.
+//   Sekvensseri (Easelin 5-portainen Sequential Voltage Source): 2–5 askelta, ohjaa säveltä
+//     (valinnaisesti puolisävelille lukittuna) ja sointia (taitto + FM).
+//   Paine: kosketinpaine (MIDI aftertouch tai editorin kosketuslevy) avaa LPG:tä ja taittaa.
 // Lopussa jousikaiku (Easelin jousi-henkinen) ja turvaketju pluginissa.
 #include <algorithm>
 #include <array>
@@ -60,7 +67,26 @@ struct Params
     float glide = 0.0f;       // s
     bool mono = false;
     float volumeDb = 0.0f;
+    // Easel-lisät (oletuksilla ääni on täsmälleen sama kuin ennen)
+    bool modLow = false;      // modulaatio-oskillaattori LFO-alueelle
+    int pulseMode = 0;        // 0 pois, 1 iskee verhon, 2 askeltaa sekvensseriä, 3 molemmat
+    int pulseDiv = 0;         // 0 vapaa (pulseRate), muuten tahdistettu (pulseQuarters)
+    float pulseRate = 4.0f;   // Hz
+    std::array<float, 5> seq { 0, 0, 0, 0, 0 }; // -1..1
+    int seqLen = 5;           // 2..5
+    float seqPitch = 0.0f;    // puolisävelinä täydellä arvolla
+    bool seqQuant = true;     // sävel lukittuu puolisävelille
+    float seqTimbre = 0.0f;   // -1..1: taitto + FM
+    float pressLpg = 0.0f;    // paine -> LPG
+    float pressFold = 0.0f;   // paine -> taitto
 };
+
+// tahdistetun pulssin pituus neljäsosina (pulseDiv 1..)
+inline double pulseQuarters (int div)
+{
+    static const double q[] = { 0, 4.0, 2.0, 1.0, 0.5, 0.25, 2.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0 };
+    return q[std::clamp (div, 0, 8)];
+}
 
 inline double snapRatio (double r)
 {
@@ -148,8 +174,10 @@ public:
         envAtt = 1.0 / (std::max (0.0005, (double) p.attack) * fs);
         envDec = std::exp (-6.9 / (std::max (0.002, (double) p.decay) * fs));
         driftK = 1.0 / (0.8 * fs);
+        pressK = 1.0 - std::exp (-1.0 / (0.01 * fs));
         for (int i = 0; i < n; ++i)
         {
+            pulseTick();
             double l = 0, r = 0;
             for (auto& v : voices)
             {
@@ -168,6 +196,16 @@ public:
     }
 
     int activeVoices() const { int c = 0; for (auto& v : voices) c += v.active; return c; }
+
+    void setTransport (double bpm_, double ppq_, bool playing_) { bpm = bpm_ > 1 ? bpm_ : 120.0; ppq = ppq_; playing = playing_; }
+    // paine 0..1: note < 0 = kanavapaine (kaikki äänet)
+    void pressure (int note, float value)
+    {
+        for (auto& v : voices) if (v.active && (note < 0 || v.note == note)) v.pressTarget = std::clamp (value, 0.0f, 1.0f);
+    }
+    // editorille
+    int seqStep() const { return step; }
+    uint32_t pulseCount() const { return pulses; }
 
 private:
     struct Voice
@@ -193,6 +231,8 @@ private:
         // ohjausnopeudella (joka 8. näyte) lasketut
         int ctl = 0;
         double incP = 0, incM = 0, I = 0, foldAmt = 0;
+        double vib = 0;                          // Matala: vibraton syvyys (oktaaveina)
+        float pressTarget = 0; double press = 0; // kosketinpaine
     };
     static constexpr int kCtl = 8;
 
@@ -204,9 +244,55 @@ private:
     kfx::Spring spring;
     double dcL = 0, dcR = 0, dcXL = 0, dcXR = 0;
     double envAtt = 0.01, envDec = 0.999, driftK = 1e-5;
+    // pulssi ja sekvensseri
+    double bpm = 120, ppq = 0, pulsePh = 0, pressK = 0.001;
+    bool playing = false;
+    long long lastPulseIdx = -1;
+    int step = 0;
+    uint32_t pulses = 0;
+
+    bool anyGate() const { for (auto& v : voices) if (v.active && v.gate) return true; return false; }
+
+    void onPulse()
+    {
+        ++pulses;
+        if (p.pulseMode & 2) step = (step + 1) % std::clamp (p.seqLen, 2, 5);
+        if (p.pulseMode & 1)
+            for (auto& v : voices) if (v.active && v.gate) v.envStage = 1;
+    }
+
+    void pulseTick()
+    {
+        if (p.pulseMode == 0) return;
+        if (p.pulseDiv == 0)
+        {
+            pulsePh += p.pulseRate / fs;
+            if (pulsePh >= 1.0) { pulsePh -= std::floor (pulsePh); onPulse(); }
+            return;
+        }
+        const double q = pulseQuarters (p.pulseDiv);
+        if (playing)
+        {
+            const long long idx = (long long) std::floor (ppq / q + 1e-9);
+            if (lastPulseIdx >= 0 && idx != lastPulseIdx) onPulse();
+            lastPulseIdx = idx;
+        }
+        else
+        {
+            lastPulseIdx = -1;
+            pulsePh += bpm / 60.0 / q / fs;
+            if (pulsePh >= 1.0) { pulsePh -= std::floor (pulsePh); onPulse(); }
+        }
+        ppq += bpm / 60.0 / fs;
+    }
+
+    double seqValue() const { return p.seq[(size_t) std::clamp (step, 0, 4)]; }
 
     void start (Voice& v, int note, float vel, bool legato)
     {
+        // ensimmäinen nuotti (muita ei pohjassa): pulssi ja sekvensseri alkavat alusta, jotta rytmi alkaa nuotista
+        if (! legato && ! anyGate()) { step = 0; pulsePh = 0; }
+        v.pressTarget = 0;
         v.note = note;
         v.vel = vel;
         v.age = age;
@@ -246,16 +332,22 @@ private:
     void control (Voice& v)
     {
         const double u = p.uncertainty;
-        const double note = v.pitch + p.tune + u * (0.15 * v.rPitch + 0.12 * v.drift);
+        const double sv = (p.pulseMode & 2) ? seqValue() : 0.0;
+        double seqSt = p.seqPitch * sv;
+        if (p.seqQuant) seqSt = std::round (seqSt);
+        const double note = v.pitch + p.tune + seqSt + u * (0.15 * v.rPitch + 0.12 * v.drift);
         const double fP = 440.0 * std::pow (2.0, (note - 69.0) / 12.0);
         const double ratio = p.ratioSnap ? snapRatio (p.modRatio) : p.modRatio;
-        const double fM = fP * ratio;
+        const double fM = p.modLow ? (double) p.modRatio : fP * ratio;   // Matala: suhde-nuppi = Hz
         const double e = v.env;
-        const double idx = clampd (p.fmIndex + p.fmEnv * e + 0.3 * u * (v.rFm + 0.5 * v.drift), 0.0, 1.5);
-        v.I = 8.0 * idx * idx;
+        const double pr = v.press;
+        const double idx = clampd (p.fmIndex + p.fmEnv * e + 0.3 * u * (v.rFm + 0.5 * v.drift) + 0.3 * p.seqTimbre * sv, 0.0, 1.5);
+        if (p.modLow) { v.I = 0; v.vib = 0.25 * idx * idx; }   // vibrato enintään ~±0.56 oktaavia
+        else { v.I = 8.0 * idx * idx; v.vib = 0; }
         v.incP = fP / fs4;
         v.incM = fM / fs4;
-        v.foldAmt = clampd (p.fold + p.foldEnv * e + 0.35 * u * (v.rFold + 0.5 * v.drift), 0.0, 1.2);
+        v.foldAmt = clampd (p.fold + p.foldEnv * e + 0.35 * u * (v.rFold + 0.5 * v.drift) + 0.5 * p.seqTimbre * sv
+                            + p.pressFold * pr, 0.0, 1.2);
         v.lpg.control (fs, p.lpgDecay, p.lpgMode);
         const double pan = std::clamp ((double) v.pan * p.width, -1.0, 1.0);
         v.panL = std::sqrt (0.5 * (1 - pan));
@@ -272,6 +364,7 @@ private:
         v.drift += (v.driftTarget - v.drift) * driftK;
         const double u = p.uncertainty;
         const double e = v.env;
+        v.press += (v.pressTarget - v.press) * pressK;
         if (--v.ctl <= 0) { v.ctl = kCtl; control (v); }
         const double I = v.I, foldAmt = v.foldAmt, sym = p.foldSym;
         const double fMinc = v.incM;
@@ -287,7 +380,7 @@ private:
             const double sh = p.modShape;
             const double m = sh < 0.5 ? ms + (mt - ms) * (sh * 2.0) : mt + (mw - mt) * ((sh - 0.5) * 2.0);
             // pääoskillaattori: läpi nollan menevä lineaarinen FM
-            v.phP += v.incP + I * fMinc * m; v.phP -= std::floor (v.phP);
+            v.phP += (v.vib > 0 ? v.incP * std::exp2 (v.vib * m) : v.incP) + I * fMinc * m; v.phP -= std::floor (v.phP);
             const double ps = sinPh (v.phP);
             const double pt = 1.0 - 4.0 * std::abs (v.phP - 0.5);
             double x = ps + (pt - ps) * p.priShape;
@@ -301,10 +394,13 @@ private:
         // lowpass gate
         const double velG = 1.0 - p.velocity + p.velocity * v.vel;
         // Taso pitää portin auki vain koskettimen ollessa pohjassa (muuten polyfoniset äänet jäisivät soimaan)
-        const double c = clampd ((v.gate ? p.lpgLevel : 0.0f) + p.lpgEnv * e * velG + 0.25 * u * v.rLpg * (e > 0.001 ? 1.0 : 0.0), 0.0, 1.0);
+        const double c = clampd ((v.gate ? p.lpgLevel + p.pressLpg * v.press : 0.0) + p.lpgEnv * e * velG
+                                 + 0.25 * u * v.rLpg * (e > 0.001 ? 1.0 : 0.0), 0.0, 1.0);
         const double y = v.lpg.process (osc, c, p.lpgMode, p.lpgRes);
         // ääni vapautuu, kun verho on loppunut ja vaktrooli pimennyt (pluck vapautuu vaikka kosketin olisi pohjassa)
-        if (v.envStage == 0 && v.lpg.lightLevel() < 2e-4 && (! v.gate || p.lpgLevel <= 0.0005f)) v.active = false;
+        // (pulssin iskiessä tai paineen avatessa porttia pohjassa oleva nuotti pidetään hengissä)
+        const bool keepHeld = p.lpgLevel > 0.0005f || p.pressLpg > 0.0005f || (p.pulseMode & 1) != 0;
+        if (v.envStage == 0 && v.lpg.lightLevel() < 2e-4 && (! v.gate || ! keepHeld)) v.active = false;
         return y;
     }
 };

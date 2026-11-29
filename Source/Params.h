@@ -17,6 +17,23 @@ namespace id
     inline constexpr auto attack = "attack", decay = "decay", hold = "hold";
     inline constexpr auto uncertainty = "uncertainty", velocity = "velocity";
     inline constexpr auto spring = "spring", width = "width", glide = "glide", mono = "mono", volume = "volume";
+    // Easel-lisät
+    inline constexpr auto modLow = "modLow", pulseMode = "pulseMode", pulseDiv = "pulseDiv", pulseRate = "pulseRate";
+    inline constexpr auto seq1 = "seq1", seq2 = "seq2", seq3 = "seq3", seq4 = "seq4", seq5 = "seq5";
+    inline constexpr auto seqLen = "seqLen", seqPitch = "seqPitch", seqQuant = "seqQuant", seqTimbre = "seqTimbre";
+    inline constexpr auto pressLpg = "pressLpg", pressFold = "pressFold";
+    inline const char* const seqIds[5] = { seq1, seq2, seq3, seq4, seq5 };
+}
+
+inline const juce::StringArray& pulseModeNames()
+{
+    static const juce::StringArray n { "Pois", "Isku", "Askel", "Isku + askel" };
+    return n;
+}
+inline const juce::StringArray& pulseDivNames()
+{
+    static const juce::StringArray n { "Vapaa", "1/1", "1/2", "1/4", "1/8", "1/16", "1/4T", "1/8T", "1/16T" };
+    return n;
 }
 
 inline const juce::StringArray& lpgModeNames()
@@ -88,6 +105,20 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     bo (id::mono, "Mono", false);
     fl (id::volume, "Voimakkuus", { -30.0f, 6.0f }, 0.0f, [] (float x, int) { return String (x, 1) + " dB"; });
 
+    // EASEL-LISÄT (uudet aina loppuun)
+    bo (id::modLow, "Matala", false);
+    v.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id::pulseMode, 1 }, "Pulssi", pulseModeNames(), 0));
+    v.push_back (std::make_unique<AudioParameterChoice> (ParameterID { id::pulseDiv, 1 }, "Pulssin tahti", pulseDivNames(), 0));
+    fl (id::pulseRate, "Pulssin nopeus", skewed (0.1f, 30.0f, 3.0f), 4.0f, [] (float x, int) { return String (x, x < 10 ? 2 : 1) + " Hz"; });
+    for (int i = 0; i < 5; ++i)
+        fl (id::seqIds[i], (std::string ("Askel ") + std::to_string (i + 1)).c_str(), { -1.0f, 1.0f }, 0.0f, bip);
+    v.push_back (std::make_unique<AudioParameterInt> (ParameterID { id::seqLen, 1 }, u8 ("Askelia"), 2, 5, 5));
+    fl (id::seqPitch, "Sekv. sävel", { 0.0f, 24.0f }, 0.0f, [] (float x, int) { return String (x, 1) + " st"; });
+    bo (id::seqQuant, "Puolisävelet", true);
+    fl (id::seqTimbre, "Sekv. sointi", { -1.0f, 1.0f }, 0.0f, bip);
+    fl (id::pressLpg, "Paine -> LPG", { 0.0f, 1.0f }, 0.0f, pct);
+    fl (id::pressFold, "Paine -> taitto", { 0.0f, 1.0f }, 0.0f, pct);
+
     return { v.begin(), v.end() };
 }
 
@@ -120,6 +151,21 @@ inline const std::vector<Preset>& factoryPresets()
         { "Puupuhallin", { { hold, 1 }, { attack, 0.06f }, { decay, 0.3f }, { lpgEnv, 0.75f }, { lpgDecay, 0.2f },
                            { modRatio, 1.0f }, { fmIndex, 0.12f }, { fmEnv, 0.15f }, { foldSym, 0.5f }, { fold, 0.2f },
                            { uncertainty, 0.2f }, { mono, 1 }, { glide, 0.05f }, { volume, 3.0f } } },
+        // Easel-lisät: pidä kosketin pohjassa, pulssi soittaa
+        { "Easel-sekvenssi", { { pulseMode, 3 }, { pulseDiv, 4 }, { seq1, 0.0f }, { seq2, 0.5f }, { seq3, -0.25f }, { seq4, 1.0f },
+                               { seq5, 0.25f }, { seqPitch, 12.0f }, { decay, 0.08f }, { lpgDecay, 0.2f }, { fold, 0.3f },
+                               { foldEnv, 0.3f }, { fmIndex, 0.12f }, { spring, 0.25f }, { volume, 3.0f } } },
+        { "Pulssikello", { { pulseMode, 1 }, { pulseRate, 5.0f }, { ratioSnap, 0 }, { modRatio, 3.41f }, { fmIndex, 0.2f },
+                           { fmEnv, 0.4f }, { decay, 0.3f }, { lpgDecay, 0.6f }, { uncertainty, 0.5f }, { spring, 0.4f },
+                           { width, 0.8f }, { volume, -3.0f } } },
+        { "Vibrato-huilu", { { modLow, 1 }, { modRatio, 5.5f }, { fmIndex, 0.3f }, { hold, 1 }, { attack, 0.08f }, { decay, 0.3f },
+                             { lpgEnv, 0.8f }, { lpgDecay, 0.2f }, { foldSym, 0.5f }, { fold, 0.2f }, { mono, 1 }, { glide, 0.05f },
+                             { spring, 0.3f }, { pressFold, 0.4f }, { volume, 4.0f } } },
+        { "Sointisekvenssi", { { pulseMode, 3 }, { pulseDiv, 5 }, { seq1, 1.0f }, { seq2, -0.6f }, { seq3, 0.3f }, { seq4, -1.0f },
+                               { seq5, 0.6f }, { seqTimbre, 0.9f }, { fold, 0.3f }, { decay, 0.06f }, { lpgDecay, 0.12f },
+                               { lpgRes, 0.3f }, { fmIndex, 0.1f } } },
+        { "Painelevy", { { hold, 1 }, { pressLpg, 0.6f }, { pressFold, 0.7f }, { lpgEnv, 0.6f }, { attack, 0.05f }, { decay, 0.5f },
+                         { lpgDecay, 0.3f }, { foldSym, 0.2f }, { spring, 0.3f } } },
     };
     return p;
 }

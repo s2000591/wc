@@ -105,6 +105,13 @@ int main (int argc, char** argv)
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         File f = dir.getChildFile ("editor.png"); f.deleteFile();
         if (auto os = f.createOutputStream()) PNGImageFormat().writeImageToStream (img, *os);
+        // pulssi + sekvensseri päällä, askel 3 ja pulssi-LED
+        if (auto* pm = proc.apvts.getParameter (wc::id::pulseMode)) pm->setValueNotifyingHost (1.0f);
+        proc.seqStepUi.store (2); proc.pulseCountUi.store (5);
+        if (auto* re = dynamic_cast<RannikkoEditor*> (ed.get())) re->pollNow();
+        auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        File f2 = dir.getChildFile ("editor_ledit.png"); f2.deleteFile();
+        if (auto os = f2.createOutputStream()) PNGImageFormat().writeImageToStream (img2, *os);
     }
     std::printf (failures == 0 ? "KAIKKI OK\n" : "%d VIRHETTÄ\n", failures);
     return failures == 0 ? 0 : 1;
