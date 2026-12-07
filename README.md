@@ -2,7 +2,7 @@
 
 West Coast -tyyppinen syntikka (VST3 + Standalone, Windows), Buchla Music Easelin ja 259/292-moduulien hengessä. Ääni syntyy FM:stä ja aaltotaittajasta, ja sen muotoilee **lowpass gate**. Siinä vaktrooli avaa suotimen ja voimakkuuden yhtä aikaa ja sulkeutuu luonnollisen hitaasti. Tuloksena on orgaaninen "plok"-isku.
 
-Ääniketju (per ääni, 8-äänisesti polyfonisesti, oskillaattorit ja taittaja 4× ylinäytteistettyinä):
+Ääniketju (per ääni, 8-äänisesti polyfonisesti, oskillaattorit, taittaja ja LPG:n tulon kyllästys 8× ylinäytteistettyinä):
 
 modulaatio-oskillaattori → FM / AM → pääoskillaattori → taittaja → lowpass gate (vaktrooli) → jousikaiku → turvaketju
 
@@ -74,3 +74,22 @@ g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render
 
 - Toinen LPG ja toinen ääni, kuten Easelissa (kaksi kanavaa)
 - Kirjaston efektit (phaser, multiband) tänne valinnaisiksi
+
+## Äänen siivous (v0.3.0, 7.12.2026)
+
+Käyttäjä: soundi "jotenkin tosi ikävä ja käy korviin". Mittaus (pidetty nuotti, epäharmonisen energian osuus
+0–20 kHz): korkeilla nuoteilla taitto ja FM tuottivat **-25 … -31 dB:n epäharmonisia piikkejä** (esim. C6, taitto 1:
+-25 dB). Piikit olivat parittomien yläsävelten vieressä ±0,13 × f0, eli peruskellolla (48 kHz) syntyvää
+laskostumista. Syy ei ollut oskillaattorien ylinäytteistys, vaan **LPG:n tulon pehmeä kyllästys**, joka toimi
+peruskellolla kirkkaan (taitetun / FM) signaalin päällä. Lisäksi modulaattorin saha oli kaistarajoittamaton
+(saha-FM: C4 -29 dB).
+
+Korjaukset:
+- LPG:n tulon kyllästys siirretty ylinäytteistettyyn silmukkaan (kirjasto: `VactrolLpg::inputSat = false`,
+  `softSat()`). Ääni ja taso muuten ennallaan.
+- Modulaattorin saha PolyBLEP-kaistarajoitettuna.
+- Ylinäytteistys 4× → 8× (FM + taitto korkeilla nuoteilla -30 → -39 dB). Prosessorikuorma noin kaksinkertainen.
+
+Tulos: kaikki mitatut tapaukset (taitto 0,3–1, symmetria, FM 0,3–0,6, FM + taitto, kolmio, saha-FM; C2–C6) mittauksen
+pohjatasolla (noin -47 dB), paitsi FM + taitto C6:ssa -39 dB. Näytteet (samples/) renderöity uudelleen.
+

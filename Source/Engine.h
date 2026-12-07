@@ -108,12 +108,12 @@ class Engine
 {
 public:
     static constexpr int kVoices = 8;
-    static constexpr int kOs = 4;
+    static constexpr int kOs = 8;   // v0.3: 4 -> 8 (taittajan ja FM:n laskostuminen, ks. README: Äänen siivous)
 
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        fs4 = fs * kOs;
+        fs4 = fs * kOs;   // (nimi historiallinen: ylinäytteistetty taajuus)
         spring.prepare (fs);
         heldStack.clear(); heldStack.reserve (128);
         for (auto& v : voices) v = Voice {};
@@ -225,7 +225,7 @@ private:
         double drift = 0, driftTarget = 0;
         int driftCount = 0;
         Rng rng;
-        kfx::Decim2 dnA, dnB;                    // 4x -> 2x -> 1x
+        kfx::Decim2 dnA, dnB, dnC;               // 8x -> 4x -> 2x -> 1x
         kfx::VactrolLpg lpg;
         double panL = 0.7071, panR = 0.7071;
         // ohjausnopeudella (joka 8. näyte) lasketut
@@ -299,7 +299,8 @@ private:
         v.gate = true;
         v.pitchTarget = note;
         if (! v.active || p.glide <= 0.0005f || ! p.mono) v.pitch = note;
-        if (! v.active) { v.lpg.reset(); v.phM = v.phP = 0; v.env = 0; v.dnA.reset(); v.dnB.reset(); }
+        v.lpg.inputSat = false;   // v0.3: kyllästys tehdään ylinäytteistettynä (tick)
+        if (! v.active) { v.lpg.reset(); v.phM = v.phP = 0; v.env = 0; v.dnA.reset(); v.dnB.reset(); v.dnC.reset(); }
         v.active = true;
         if (! legato || ! p.hold) v.envStage = 1; // pluck soi aina uudestaan; pito-tilassa legato ei iske
         const float u = p.uncertainty;
@@ -376,7 +377,12 @@ private:
             v.phM += fMinc; v.phM -= std::floor (v.phM);
             const double ms = sinPh (v.phM);
             const double mt = 1.0 - 4.0 * std::abs (v.phM - 0.5) ;               // kolmio -1..1 (huippu keskellä)
-            const double mw = 2.0 * v.phM - 1.0;                                   // saha (4x: siedettävä)
+            double mw = 2.0 * v.phM - 1.0;                                         // saha, PolyBLEP (v0.3: ennen paljas -> laskostui FM:ssä)
+            {
+                const double t = v.phM, dt = std::min (0.5, fMinc);
+                if (t < dt) { const double q = t / dt; mw -= q + q - q * q - 1.0; }
+                else if (t > 1.0 - dt) { const double q = (t - 1.0) / dt; mw -= q * q + q + q + 1.0; }
+            }
             const double sh = p.modShape;
             const double m = sh < 0.5 ? ms + (mt - ms) * (sh * 2.0) : mt + (mw - mt) * ((sh - 0.5) * 2.0);
             // pääoskillaattori: läpi nollan menevä lineaarinen FM
@@ -385,11 +391,13 @@ private:
             const double pt = 1.0 - 4.0 * std::abs (v.phP - 0.5);
             double x = ps + (pt - ps) * p.priShape;
             x *= 1.0 - p.am + p.am * m;                                            // AM -> rengas
-            s4[k] = kfx::sinFold (x, foldAmt, sym);                              // sinitaittaja
+            // sinitaittaja; v0.3: LPG:n tulon pehmeä kyllästys tässä ylinäytteistettynä (ennen peruskellolla: laskostui)
+            s4[k] = kfx::VactrolLpg::softSat (0.9 * kfx::sinFold (x, foldAmt, sym)) / 0.9;
         }
-        const double a = v.dnA.down (s4[0], s4[1]);
-        const double b = v.dnA.down (s4[2], s4[3]);
-        const double osc = v.dnB.down (a, b);
+        const double a = v.dnA.down (s4[0], s4[1]), b = v.dnA.down (s4[2], s4[3]);
+        const double c4 = v.dnA.down (s4[4], s4[5]), d4 = v.dnA.down (s4[6], s4[7]);
+        const double ab = v.dnB.down (a, b), cd = v.dnB.down (c4, d4);
+        const double osc = v.dnC.down (ab, cd);
 
         // lowpass gate
         const double velG = 1.0 - p.velocity + p.velocity * v.vel;
