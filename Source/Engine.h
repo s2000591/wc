@@ -355,6 +355,14 @@ private:
         v.panR = std::sqrt (0.5 * (1 + pan));
     }
 
+    static void sinit (const double (&ph)[kOs], double (&u)[kOs])
+    {
+#if KFX_WC_SSE2
+        for (int k = 0; k < kOs; k += 2) _mm_storeu_pd (u + k, kfx::sinPh2 (_mm_loadu_pd (ph + k)));
+#else
+        for (int k = 0; k < kOs; ++k) u[k] = sinPh (ph[k]);
+#endif
+    }
     double tick (Voice& v)
     {
         envTick (v);
@@ -370,30 +378,48 @@ private:
         const double I = v.I, foldAmt = v.foldAmt, sym = p.foldSym;
         const double fMinc = v.incM;
         // 4x: oskillaattorit ja taittaja
-        double s4[kOs];
+        double s4[kOs], phM[kOs], ms[kOs], mm[kOs], phP[kOs];
+        const double sh = p.modShape, am = p.am, priShape = p.priShape;
+        // modulaattori
+        for (auto& x : phM) { v.phM += fMinc; v.phM -= kfx::lattia (v.phM); x = v.phM; }
+        if (sh < 0.5) sinit (phM, ms);
         for (int k = 0; k < kOs; ++k)
         {
-            // modulaattori
-            v.phM += fMinc; v.phM -= std::floor (v.phM);
-            const double ms = sinPh (v.phM);
-            const double mt = 1.0 - 4.0 * std::abs (v.phM - 0.5) ;               // kolmio -1..1 (huippu keskellä)
-            double mw = 2.0 * v.phM - 1.0;                                         // saha, PolyBLEP (v0.3: ennen paljas -> laskostui FM:ssä)
-            {
-                const double t = v.phM, dt = std::min (0.5, fMinc);
-                if (t < dt) { const double q = t / dt; mw -= q + q - q * q - 1.0; }
-                else if (t > 1.0 - dt) { const double q = (t - 1.0) / dt; mw -= q * q + q + q + 1.0; }
-            }
-            const double sh = p.modShape;
-            const double m = sh < 0.5 ? ms + (mt - ms) * (sh * 2.0) : mt + (mw - mt) * ((sh - 0.5) * 2.0);
-            // pääoskillaattori: läpi nollan menevä lineaarinen FM
-            v.phP += (v.vib > 0 ? v.incP * std::exp2 (v.vib * m) : v.incP) + I * fMinc * m; v.phP -= std::floor (v.phP);
-            const double ps = sinPh (v.phP);
-            const double pt = 1.0 - 4.0 * std::abs (v.phP - 0.5);
-            double x = ps + (pt - ps) * p.priShape;
-            x *= 1.0 - p.am + p.am * m;                                            // AM -> rengas
-            // sinitaittaja; v0.3: LPG:n tulon pehmeä kyllästys tässä ylinäytteistettynä (ennen peruskellolla: laskostui)
+            const double mt = 1.0 - 4.0 * std::abs (phM[k] - 0.5);                // kolmio -1..1 (huippu keskellä)
+            if (sh < 0.5) { mm[k] = ms[k] + (mt - ms[k]) * (sh * 2.0); continue; }
+            double mw = 2.0 * phM[k] - 1.0;                                        // saha, PolyBLEP (v0.3: ennen paljas -> laskostui FM:ssä)
+            const double t = phM[k], dt = std::min (0.5, fMinc);
+            if (t < dt) { const double q = t / dt; mw -= q + q - q * q - 1.0; }
+            else if (t > 1.0 - dt) { const double q = (t - 1.0) / dt; mw -= q * q + q + q + 1.0; }
+            mm[k] = mt + (mw - mt) * ((sh - 0.5) * 2.0);
+        }
+        // pääoskillaattori: läpi nollan menevä lineaarinen FM
+        for (int k = 0; k < kOs; ++k)
+        {
+            v.phP += (v.vib > 0 ? v.incP * std::exp2 (v.vib * mm[k]) : v.incP) + I * fMinc * mm[k]; v.phP -= kfx::lattia (v.phP); phP[k] = v.phP;
+        }
+        // Muodon valinta, AM -> rengas, sinitaittaja ja LPG:n tulon pehmeä kyllästys (v0.3: ylinäytteistettynä, ennen peruskellolla: laskostui)
+#if KFX_WC_SSE2
+        const auto k2 = [] (double x) { return _mm_set1_pd (x); };
+        for (int k = 0; k < kOs; k += 2)      // kaksi näytettä kerralla, bitilleen sama tulos kuin alla
+        {
+            const __m128d ph = _mm_loadu_pd (phP + k), ps = kfx::sinPh2 (ph);
+            const __m128d pt = _mm_sub_pd (k2 (1.0), _mm_mul_pd (k2 (4.0), _mm_andnot_pd (k2 (-0.0), _mm_sub_pd (ph, k2 (0.5)))));
+            __m128d x = _mm_add_pd (ps, _mm_mul_pd (_mm_sub_pd (pt, ps), k2 (priShape)));
+            x = _mm_mul_pd (x, _mm_add_pd (k2 (1.0 - am), _mm_mul_pd (k2 (am), _mm_loadu_pd (mm + k))));
+            const __m128d xi = _mm_mul_pd (k2 (0.9), kfx::sinFold2 (x, foldAmt, sym));
+            const __m128d y = _mm_div_pd (_mm_mul_pd (xi, _mm_add_pd (k2 (27.0), _mm_mul_pd (xi, xi))), _mm_add_pd (k2 (27.0), _mm_mul_pd (_mm_mul_pd (k2 (9.0), xi), xi)));
+            _mm_storeu_pd (s4 + k, _mm_div_pd (y, k2 (0.9)));
+        }
+#else
+        for (int k = 0; k < kOs; ++k)
+        {
+            const double ps = sinPh (phP[k]), pt = 1.0 - 4.0 * std::abs (phP[k] - 0.5);
+            double x = ps + (pt - ps) * priShape;
+            x *= 1.0 - am + am * mm[k];
             s4[k] = kfx::VactrolLpg::softSat (0.9 * kfx::sinFold (x, foldAmt, sym)) / 0.9;
         }
+#endif
         const double a = v.dnA.down (s4[0], s4[1]), b = v.dnA.down (s4[2], s4[3]);
         const double c4 = v.dnA.down (s4[4], s4[5]), d4 = v.dnA.down (s4[6], s4[7]);
         const double ab = v.dnB.down (a, b), cd = v.dnB.down (c4, d4);

@@ -75,6 +75,10 @@ g++ -O2 -std=c++17 -Ilib/kirjasto/include tools/render.cpp -o render && ./render
 - Toinen LPG ja toinen ääni, kuten Easelissa (kaksi kanavaa)
 - Kirjaston efektit (phaser, multiband) tänne valinnaisiksi
 
+## Kevennys (v0.3.1, 1.1.2027)
+
+Kuorma on noin puolet entisestä: aloitussoundi kuudella äänellä 15 → noin 7 % yhdestä ytimestä (pilvikone). Oskillaattorit, taittaja ja portin kyllästys lasketaan kaksi näytettä kerrallaan (SSE2), ja floor-kutsut korvattiin. Ylinäytteistys on edelleen 8×. Ääni on ennallaan: 31 koetta on bitilleen samoja. Ei kokeiltu DAWissa.
+
 ## Äänen siivous (v0.3.0, 7.12.2026)
 
 Käyttäjä: soundi "jotenkin tosi ikävä ja käy korviin". Mittaus (pidetty nuotti, epäharmonisen energian osuus
